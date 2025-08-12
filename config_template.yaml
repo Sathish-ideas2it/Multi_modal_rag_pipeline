@@ -1,0 +1,80 @@
+# Multimodal RAG Pipeline Configuration Template
+# Copy this file to config.yaml and update with your settings
+
+# Core settings
+# You can specify either a single PDF file OR a directory, OR BOTH!
+pdf_path: "path/to/your/document.pdf"  # Path to a single PDF file (update this path)
+pdf_directory: null  # Path to directory containing PDFs (set to null for single file)
+output_dir: "./outputs"
+extract_mode: "text_only"  # Options: "text_only", "tables_only", "images_only", "all"
+batch_mode: false  # Auto-detected if multiple PDFs found
+recursive_search: true  # Search recursively in subdirectories
+
+# LLM Configuration
+llm:
+  model_name: "gpt-4o-mini"
+  temperature: 0.0
+  max_tokens: null
+  api_key: null  # Set your OpenAI API key here or use OPENAI_API_KEY environment variable
+  # Alternative: Set to null to use OPENAI_API_KEY environment variable
+  # api_key: null
+
+# ChromaDB Configuration
+chroma:
+  persist_directory: "./chroma_db"
+  collection_name: "multimodal_docs"
+  embedding_model: "text-embedding-3-small"
+  max_tokens_per_batch: 300000  # Maximum tokens per embedding batch
+  enable_batch_processing: true  # Enable automatic batch processing for large document sets
+
+# Image Processing Configuration
+image_processing:
+  output_dir: "./figures"
+  table_output_dir: "./figures_table"
+  maybe_useful_dir: "./figures_maybe_useful"
+  junk_dir: "./figures_junk"
+  
+  # Image quality thresholds
+  tiny_resolution: [50, 50]
+  tiny_filesize: 10240  # 10KB
+  maybe_min_res: [50, 50]
+  maybe_max_res: [200, 200]
+  maybe_min_filesize: 10240  # 10KB
+  maybe_max_filesize: 81920  # 80KB
+  
+  # Table cropping settings
+  crop_padding_px: 12
+  table_scale_factor: 4.0
+
+# PDF Extraction Configuration
+pdf_extraction:
+  strategy: "hi_res"
+  chunking_strategy: "by_title"
+  max_characters: 4000
+  new_after_n_chars: 4000
+  combine_text_under_n_chars: 2000
+
+# Output files
+output_json: "preprocessed_docs.json"
+page_context_json: null
+
+# Pipeline Configuration
+# Choose your workflow approach:
+pipeline:
+  # For Direct Pipeline (PDF → Extract → Embed → ChromaDB):
+  save_separate_pdfs: false  # Don't save individual PDF results
+  generate_embeddings: true  # Generate embeddings immediately
+  save_to_chroma: false  # Store in ChromaDB immediately
+  
+  # For Separate Processing (PDF → Extract → Save Separately → Load → Embed → ChromaDB):
+  # save_separate_pdfs: true  # Save individual PDF results
+  # pdf_results_dir: "outputs/pdf_results"  # Directory for individual PDF results
+  # separator: "===PDF_SEPARATOR==="  # Separator between PDFs in combined file
+  # generate_embeddings: false  # Don't generate embeddings during extraction
+  # save_to_chroma: false  # Don't save to ChromaDB during extraction
+
+# Batch Processing Configuration (for separate processing)
+batch_processing:
+  max_pdfs_per_batch: 10  # Process PDFs in batches of 10
+  token_limit_per_batch: 300000  # Token limit for embedding batches
+  enable_parallel_processing: false  # Set to true for parallel PDF processing

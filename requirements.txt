@@ -1,0 +1,44 @@
+# Core
+# PDF Section Extractor Requirements
+#Framewrok selection
+langchain>=0.3.11,<0.4.0
+langchain-openai==0.2.12
+langchain-community==0.3.11
+jq==1.8.0
+
+# PDF processing library
+pymupdf==1.25.1
+IPython
+# Vector db
+langchain-chroma==0.1.4
+
+#Extract image from pdf
+unstructured[all-docs]
+
+unstructured[pdf]>=0.14.2
+
+# Tokenization
+tiktoken>=0.7.0
+
+# Optional helpers
+aiohttp>=3.9.5
+python-dotenv>=1.0.1
+ragas==0.2.8
+deepeval==3.3.9
+
+# Additional dependencies for the multimodal RAG pipeline
+pydantic>=2.0.0
+Pillow>=10.0.0
+chromadb>=0.4.0
+PyYAML>=6.0
+pathlib2>=2.3.7
+
+# Optional: For better PDF processing
+pdf2image>=1.16.0
+pytesseract>=0.3.10
+
+# Development dependencies (optional)
+pytest>=7.0.0
+black>=23.0.0
+flake8>=6.0.0
+mypy>=1.0.0
