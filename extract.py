@@ -6,7 +6,7 @@ using LangChain's UnstructuredPDFLoader with a dual-pass approach.
 """
 
 import logging
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
 from langchain.schema import Document
 from langchain_community.document_loaders import UnstructuredPDFLoader
 
@@ -16,7 +16,7 @@ logger = logging.getLogger(__name__)
 def extract_pdf_content(
     pdf_path: str, 
     config: Any,
-    extract_mode: str = "all"
+    extract_mode: Optional[str] = None
 ) -> List[Document]:
     """
     Extract text chunks, tables, and images from a PDF file using dual-pass approach.
@@ -37,48 +37,62 @@ def extract_pdf_content(
         FileNotFoundError: If the PDF file doesn't exist.
         Exception: If there's an error during extraction.
     """
+    # Use config extract_mode if not provided
+    if extract_mode is None:
+        extract_mode = config.extract_mode
+    
     logger.info(f"Starting PDF extraction from: {pdf_path}")
     logger.info(f"Extract mode: {extract_mode}")
     
     all_docs: List[Document] = []
     
     # First pass: Extract tables and images (if needed)
-    if extract_mode in ["tables_only", "images_only", "all"]:
-        logger.info("First pass: Extracting tables and images...")
-        try:
-            loader = UnstructuredPDFLoader(
-                file_path=pdf_path,
-                strategy=config.pdf_extraction.strategy,
-                extract_images_in_pdf=True,
-                infer_table_structure=True,
-                mode='elements',
-                image_output_dir_path=config.image_processing.output_dir
-            )
-            first_pass_data = loader.load()
-            
-            # Filter based on extract mode
-            if extract_mode == "tables_only":
-                tables = [doc for doc in first_pass_data if doc.metadata.get('category') == 'Table']
-                all_docs.extend(tables)
-                logger.info(f"Extracted {len(tables)} tables")
+    if extract_mode in ["tables_only", "images_only", "all", "text_and_tables"]:
+        # Determine what to extract based on mode
+        extract_images = extract_mode in ["images_only", "all"]
+        extract_tables = extract_mode in ["tables_only", "all", "text_and_tables"]
+        
+        if extract_images or extract_tables:
+            logger.info(f"First pass: Extracting {'tables and images' if extract_images and extract_tables else 'tables' if extract_tables else 'images'}...")
+            try:
+                loader = UnstructuredPDFLoader(
+                    file_path=pdf_path,
+                    strategy=config.pdf_extraction.strategy,
+                    extract_images_in_pdf=extract_images,
+                    infer_table_structure=extract_tables,
+                    mode='elements',
+                    image_output_dir_path=config.image_processing.output_dir
+                )
+                first_pass_data = loader.load()
                 
-            elif extract_mode == "images_only":
-                images = [doc for doc in first_pass_data if doc.metadata.get('category') == 'Image']
-                all_docs.extend(images)
-                logger.info(f"Extracted {len(images)} images")
-                
-            else:  # all
-                tables = [doc for doc in first_pass_data if doc.metadata.get('category') == 'Table']
-                images = [doc for doc in first_pass_data if doc.metadata.get('category') == 'Image']
-                all_docs.extend(tables + images)
-                logger.info(f"Extracted {len(tables)} tables and {len(images)} images")
-                
-        except Exception as e:
-            logger.error(f"Error in first pass extraction: {e}")
-            raise
+                # Filter based on extract mode
+                if extract_mode == "tables_only":
+                    tables = [doc for doc in first_pass_data if doc.metadata.get('category') == 'Table']
+                    all_docs.extend(tables)
+                    logger.info(f"Extracted {len(tables)} tables")
+                    
+                elif extract_mode == "images_only":
+                    images = [doc for doc in first_pass_data if doc.metadata.get('category') == 'Image']
+                    all_docs.extend(images)
+                    logger.info(f"Extracted {len(images)} images")
+                    
+                elif extract_mode == "text_and_tables":
+                    tables = [doc for doc in first_pass_data if doc.metadata.get('category') == 'Table']
+                    all_docs.extend(tables)
+                    logger.info(f"Extracted {len(tables)} tables")
+                    
+                else:  # all
+                    tables = [doc for doc in first_pass_data if doc.metadata.get('category') == 'Table']
+                    images = [doc for doc in first_pass_data if doc.metadata.get('category') == 'Image']
+                    all_docs.extend(tables + images)
+                    logger.info(f"Extracted {len(tables)} tables and {len(images)} images")
+                    
+            except Exception as e:
+                logger.error(f"Error in first pass extraction: {e}")
+                raise
     
     # Second pass: Extract text chunks (if needed)
-    if extract_mode in ["text_only", "all"]:
+    if extract_mode in ["text_only", "all", "text_and_tables"]:
         logger.info("Second pass: Extracting text chunks...")
         try:
             loader = UnstructuredPDFLoader(

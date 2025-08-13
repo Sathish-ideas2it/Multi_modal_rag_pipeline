@@ -8,7 +8,8 @@ the complete pipeline, including different extraction modes and processing workf
 import logging
 import sys
 import os
-from typing import List, Optional, Dict
+import time
+from typing import List, Optional, Dict, Any
 from pathlib import Path
 from colorama import init, Fore, Back, Style
 
@@ -45,8 +46,9 @@ from config import PipelineConfig, load_config_from_yaml
 from extract import extract_pdf_content, build_page_context_map, categorize_documents
 from process_tables import process_tables
 from process_images import process_images
-from storage import save_to_json, save_processing_summary, validate_document_structure, get_all_pdf_result_files, batch_pdf_results_for_embedding
+from storage import save_to_json, save_processing_summary, validate_document_structure, get_all_pdf_result_files, batch_pdf_results_for_embedding, save_pdf_results_separately, combine_pdf_results_with_separators
 from embeddings import generate_embeddings, store_in_chromadb, get_collection_stats, generate_embeddings_with_batching
+from langchain.schema import Document
 
 # Configure logging
 # Create formatters
@@ -69,6 +71,21 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def format_time(seconds: float) -> str:
+    """Format time in a human-readable way."""
+    if seconds < 60:
+        return f"{seconds:.2f} seconds"
+    elif seconds < 3600:
+        minutes = int(seconds // 60)
+        remaining_seconds = seconds % 60
+        return f"{minutes}m {remaining_seconds:.1f}s"
+    else:
+        hours = int(seconds // 3600)
+        remaining_minutes = int((seconds % 3600) // 60)
+        remaining_seconds = seconds % 60
+        return f"{hours}h {remaining_minutes}m {remaining_seconds:.1f}s"
+
+
 def run_pipeline(config: PipelineConfig) -> List[dict]:
     """
     Run the complete Multimodal RAG Pipeline.
@@ -82,7 +99,9 @@ def run_pipeline(config: PipelineConfig) -> List[dict]:
     Raises:
         Exception: If there's an error during pipeline execution.
     """
+    pipeline_start_time = time.time()
     logger.info("Starting Multimodal RAG Pipeline...")
+    logger.info(f"Configuration loaded - extract_mode: {config.extract_mode}")
     
     # Get all PDF paths to process
     pdf_paths = config.get_pdf_paths()
@@ -95,74 +114,240 @@ def run_pipeline(config: PipelineConfig) -> List[dict]:
     
     # Process each PDF
     all_documents = []
+    pdf_results_dir = os.path.join(config.output_dir, "pdf_results")
     
-    for pdf_path in pdf_paths:
+    for i, pdf_path in enumerate(pdf_paths, 1):
+        pdf_start_time = time.time()
+        logger.info(f"🔄 Processing PDF {i}/{len(pdf_paths)}: {pdf_path}")
+        
         logger.info(f"Step 1: Extracting content from PDF: {pdf_path}")
+        step_start_time = time.time()
         extracted_content = extract_pdf_content(pdf_path, config)
+        step_time = time.time() - step_start_time
+        logger.info(f"✅ Step 1 completed in {format_time(step_time)}")
         
         logger.info(f"Step 2: Building page context map")
+        step_start_time = time.time()
         page_context_map = build_page_context_map(extracted_content)
+        step_time = time.time() - step_start_time
+        logger.info(f"✅ Step 2 completed in {format_time(step_time)}")
         
         logger.info(f"Step 3: Categorizing documents")
-        categorized_docs = categorize_documents(extracted_content, page_context_map)
+        step_start_time = time.time()
+        categorized_docs = categorize_documents(extracted_content)
+        step_time = time.time() - step_start_time
+        logger.info(f"✅ Step 3 completed in {format_time(step_time)}")
         
         # Initialize processed documents with categorized docs
         processed_docs = []
         
         # Step 4: Process tables (only if extract_mode allows it)
-        if config.extract_mode in ["tables_only", "all"]:
+        if config.extract_mode in ["tables_only", "all", "text_and_tables"]:
             logger.info(f"Step 4: Processing tables")
-            processed_tables = process_tables(categorized_docs, config)
-            processed_docs.extend(processed_tables)
+            step_start_time = time.time()
+            table_docs = categorized_docs.get('tables', [])
+            if table_docs:
+                processed_tables = process_tables(table_docs, page_context_map, config)
+                processed_docs.extend(processed_tables)
+                step_time = time.time() - step_start_time
+                logger.info(f"✅ Step 4 completed in {step_time:.2f} seconds - processed {len(processed_tables)} tables")
+            else:
+                logger.info("No tables found to process")
+                step_time = time.time() - step_start_time
+                logger.info(f"✅ Step 4 completed in {step_time:.2f} seconds - no tables found")
         else:
             logger.info(f"Step 4: Skipping tables (extract_mode: {config.extract_mode})")
         
         # Step 5: Process images (only if extract_mode allows it)
         if config.extract_mode in ["images_only", "all"]:
             logger.info(f"Step 5: Processing images")
-            processed_images = process_images(processed_docs, config)
-            processed_docs = processed_images  # Replace with processed images
+            step_start_time = time.time()
+            image_docs = categorized_docs.get('images', [])
+            if image_docs:
+                processed_images = process_images(image_docs, config)
+                processed_docs.extend(processed_images)
+                step_time = time.time() - step_start_time
+                logger.info(f"✅ Step 5 completed in {step_time:.2f} seconds - processed {len(processed_images)} images")
+            else:
+                logger.info("No images found to process")
+                step_time = time.time() - step_start_time
+                logger.info(f"✅ Step 5 completed in {step_time:.2f} seconds - no images found")
         else:
             logger.info(f"Step 5: Skipping images (extract_mode: {config.extract_mode})")
         
         # Step 6: Add text documents (only if extract_mode allows it)
-        if config.extract_mode in ["text_only", "all"]:
+        if config.extract_mode in ["text_only", "all", "text_and_tables"]:
             logger.info(f"Step 6: Adding text documents")
+            step_start_time = time.time()
             text_docs = categorized_docs.get('text', [])
             processed_docs.extend(text_docs)
+            step_time = time.time() - step_start_time
+            logger.info(f"✅ Step 6 completed in {step_time:.2f} seconds - added {len(text_docs)} text documents")
         else:
             logger.info(f"Step 6: Skipping text (extract_mode: {config.extract_mode})")
         
-        logger.info(f"Step 7: Finalizing documents")
+        # Step 7: Save PDF results separately
+        logger.info(f"Step 7: Saving PDF results separately")
+        step_start_time = time.time()
+        saved_file = save_pdf_results_separately(
+            processed_docs, 
+            pdf_path, 
+            pdf_results_dir,
+            config.pipeline.page_separator
+        )
+        step_time = time.time() - step_start_time
+        logger.info(f"✅ Step 7 completed in {step_time:.2f} seconds")
+        
+        # Step 8: Finalizing documents
+        logger.info(f"Step 8: Finalizing documents")
+        step_start_time = time.time()
         final_documents = finalize_documents(processed_docs, config)
+        step_time = time.time() - step_start_time
+        logger.info(f"✅ Step 8 completed in {step_time:.2f} seconds")
         
         all_documents.extend(final_documents)
         
-        logger.info(f"✅ Completed processing {pdf_path}: {len(final_documents)} documents")
+        # Calculate total time for this PDF
+        pdf_total_time = time.time() - pdf_start_time
+        logger.info(f"✅ Completed processing {pdf_path}: {len(final_documents)} documents in {format_time(pdf_total_time)}")
     
-    logger.info(f"🎉 Pipeline completed successfully. Processed {len(all_documents)} documents.")
+    # Step 9: Save combined results
+    logger.info(f"Step 9: Saving combined results")
+    step_start_time = time.time()
+    save_to_json(all_documents, config.output_json)
+    step_time = time.time() - step_start_time
+    logger.info(f"✅ Step 9 completed in {step_time:.2f} seconds")
+    
+    # Step 10: Optional ChromaDB ingestion
+    if config.pipeline.chroma_ingestion:
+        logger.info(f"Step 10: ChromaDB ingestion enabled - processing all documents")
+        step_start_time = time.time()
+        process_chroma_ingestion(all_documents, config)
+        step_time = time.time() - step_start_time
+        logger.info(f"✅ Step 10 completed in {step_time:.2f} seconds")
+    
+    # Calculate total pipeline time
+    pipeline_total_time = time.time() - pipeline_start_time
+    logger.info(f"🎉 Pipeline completed successfully. Processed {len(all_documents)} documents in {format_time(pipeline_total_time)} total.")
     return all_documents
 
 
-def finalize_documents(documents: List[dict], config: PipelineConfig) -> List[dict]:
+def finalize_documents(documents: List[Any], config: PipelineConfig) -> List[dict]:
     """
-    Finalize documents for storage and embedding.
+    Finalize documents for storage.
     
     Args:
-        documents: List of documents to finalize
+        documents: List of documents to finalize (Document objects or dicts)
         config: Configuration object
         
     Returns:
-        List of finalized documents
+        List of finalized documents as dictionaries
     """
-    # Save documents to JSON
-    save_to_json(documents, config.output_json)
+    # Convert documents to dictionaries if they're Document objects
+    from storage import convert_documents_to_dicts
+    dict_documents = convert_documents_to_dicts(documents)
     
     # Save processing summary
     summary_path = config.output_json.replace('.json', '_summary.json')
     save_processing_summary(documents, summary_path, config)
     
-    return documents
+    return dict_documents
+
+
+def process_chroma_ingestion(documents: List[dict], config: PipelineConfig) -> None:
+    """
+    Simple ChromaDB ingestion: Convert to LangChain Documents and ingest.
+    
+    Args:
+        documents: List of processed documents (as dictionaries)
+        config: Configuration object
+        
+    Returns:
+        None
+    """
+    ingestion_start_time = time.time()
+    logger.info("Processing ChromaDB ingestion...")
+    
+    # Convert to LangChain Document format
+    conversion_start_time = time.time()
+    langchain_docs = []
+    for doc in documents:
+        # Handle both old format (content) and new format (page_content)
+        page_content = doc.get('page_content', doc.get('content', ''))
+        metadata = doc.get('metadata', {})
+        
+        langchain_doc = Document(
+            page_content=page_content,
+            metadata=metadata
+        )
+        langchain_docs.append(langchain_doc)
+    
+    conversion_time = time.time() - conversion_start_time
+    logger.info(f"Converted {len(langchain_docs)} documents to LangChain format in {conversion_time:.2f} seconds")
+    
+    # Generate embeddings and store in ChromaDB
+    try:
+        from embeddings import generate_embeddings, store_in_chromadb
+        
+        # Generate embeddings
+        embedding_start_time = time.time()
+        docs_with_embeddings = generate_embeddings(langchain_docs, config)
+        embedding_time = time.time() - embedding_start_time
+        logger.info(f"Generated embeddings for {len(docs_with_embeddings)} documents in {embedding_time:.2f} seconds")
+        
+        # Store in ChromaDB
+        storage_start_time = time.time()
+        collection = store_in_chromadb(docs_with_embeddings, config)
+        storage_time = time.time() - storage_start_time
+        logger.info(f"Stored {len(docs_with_embeddings)} documents in ChromaDB in {storage_time:.2f} seconds")
+        
+        # Get collection statistics
+        from embeddings import get_collection_stats
+        stats = get_collection_stats(config)
+        logger.info(f"ChromaDB collection stats: {stats}")
+        
+        total_ingestion_time = time.time() - ingestion_start_time
+        logger.info(f"✅ Successfully ingested {len(docs_with_embeddings)} documents into ChromaDB in {total_ingestion_time:.2f} seconds total")
+        
+    except Exception as e:
+        logger.error(f"❌ Failed to ingest documents into ChromaDB: {e}")
+        raise
+
+
+def load_json_and_ingest_to_chroma(json_path: str, config: PipelineConfig) -> None:
+    """
+    Load documents from JSON and ingest into ChromaDB.
+    
+    Args:
+        json_path: Path to the JSON file containing documents
+        config: Configuration object
+        
+    Returns:
+        None
+    """
+    logger.info(f"Loading documents from JSON: {json_path}")
+    
+    try:
+        import json
+        
+        # Load documents from JSON
+        with open(json_path, 'r', encoding='utf-8') as f:
+            documents = json.load(f)
+        
+        logger.info(f"Loaded {len(documents)} documents from JSON")
+        
+        # Process ChromaDB ingestion
+        process_chroma_ingestion(documents, config)
+        
+    except FileNotFoundError:
+        logger.error(f"JSON file not found: {json_path}")
+        raise
+    except json.JSONDecodeError as e:
+        logger.error(f"Invalid JSON format: {e}")
+        raise
+    except Exception as e:
+        logger.error(f"Error loading JSON file: {e}")
+        raise
 
 
 def run_text_only_extraction(pdf_path: str, config: PipelineConfig) -> List[dict]:
@@ -527,7 +712,7 @@ def run_full_extraction(pdf_path: str, config: Optional[PipelineConfig] = None) 
         config = PipelineConfig(pdf_path=pdf_path, extract_mode="all")
     else:
         config.pdf_path = pdf_path
-        config.extract_mode = "all"
+        # Don't override extract_mode from config
     
     logger.info("Running full extraction...")
     return run_pipeline(config)
@@ -672,7 +857,7 @@ def main():
         
         config = PipelineConfig(
             pdf_path=pdf_path,
-            extract_mode="all",
+            extract_mode="text_only",  # Default to text_only for safety
             output_dir="./outputs",
             llm=PipelineConfig.LLMConfig(
                 model_name="gpt-4o",

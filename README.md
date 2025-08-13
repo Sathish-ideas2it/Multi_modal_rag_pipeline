@@ -66,9 +66,9 @@ The pipeline supports multiple extraction modes:
 
 ## Workflows
 
-- **Direct Pipeline**: PDF → Extract → Embed → ChromaDB
-- **Separate Processing**: PDF → Extract → Save Separately → Load → Embed → ChromaDB
-- **Ingestion Only**: Extract and save without embeddings
+- **Single PDF**: PDF → Extract → Chunk → Save JSON → Optional ChromaDB
+- **Multiple PDFs**: PDFs → Extract Each → Save Separate JSONs → Combine with Separators → Optional ChromaDB
+- **ChromaDB Ingestion**: Load JSON → Convert to LangChain → Generate Embeddings → Store in ChromaDB
 
 ## License
 

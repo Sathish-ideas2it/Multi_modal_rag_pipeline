@@ -40,7 +40,8 @@ def create_llm_client(config: Any) -> ChatOpenAI:
     return ChatOpenAI(
         model=config.llm.model_name,
         temperature=config.llm.temperature,
-        max_tokens=config.llm.max_tokens
+        max_tokens=config.llm.max_tokens,
+        openai_api_key=config.llm.api_key
     )
 
 

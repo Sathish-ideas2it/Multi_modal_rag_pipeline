@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 
 def save_to_json(
-    documents: List[Document],
+    documents: List[Any],
     output_path: str,
     include_metadata: bool = True
 ) -> str:
@@ -27,7 +27,7 @@ def save_to_json(
     Save documents to a JSON file with proper serialization.
     
     Args:
-        documents: List of documents to save.
+        documents: List of documents to save (Document objects or dictionaries).
         output_path: Path where to save the JSON file.
         include_metadata: Whether to include document metadata.
         
@@ -42,26 +42,14 @@ def save_to_json(
         output_dir = Path(output_path).parent
         output_dir.mkdir(parents=True, exist_ok=True)
         
-        # Prepare documents for serialization
-        serializable_docs = []
-        
-        for doc in documents:
-            doc_dict = {
-                "page_content": doc.page_content,
-            }
-            
-            if include_metadata:
-                # Create ChromaDB-safe metadata
-                safe_metadata = create_safe_metadata(doc.metadata)
-                doc_dict["metadata"] = safe_metadata
-            
-            serializable_docs.append(doc_dict)
+        # Convert documents to dictionaries if they're Document objects
+        converted_docs = convert_documents_to_dicts(documents)
         
         # Save to JSON file
         with open(output_path, "w", encoding="utf-8") as f:
-            json.dump(serializable_docs, f, ensure_ascii=False, indent=2)
+            json.dump(converted_docs, f, ensure_ascii=False, indent=2)
         
-        logger.info(f"Saved {len(documents)} documents to: {output_path}")
+        logger.info(f"Saved {len(converted_docs)} documents to: {output_path}")
         return output_path
         
     except Exception as e:
@@ -116,7 +104,7 @@ def load_from_json(
 
 
 def save_processing_summary(
-    documents: List[Document],
+    documents: List[Any],
     output_path: str,
     config: Any
 ) -> str:
@@ -124,7 +112,7 @@ def save_processing_summary(
     Save a summary of processing results to a JSON file.
     
     Args:
-        documents: List of processed documents.
+        documents: List of processed documents (Document objects or dictionaries).
         output_path: Path where to save the summary.
         config: Configuration object used for processing.
         
@@ -132,6 +120,9 @@ def save_processing_summary(
         Path to the saved summary file.
     """
     try:
+        # Convert documents to dictionaries if they're Document objects
+        converted_docs = convert_documents_to_dicts(documents)
+        
         # Categorize documents
         categories = {
             'tables': [],
@@ -139,8 +130,8 @@ def save_processing_summary(
             'text': []
         }
         
-        for doc in documents:
-            category = doc.metadata.get('category', '').strip()
+        for doc in converted_docs:
+            category = doc.get('category', '').strip()
             
             if category == 'Table':
                 categories['tables'].append(doc)
@@ -157,16 +148,16 @@ def save_processing_summary(
                 "output_dir": config.output_dir
             },
             "document_counts": {
-                "total": len(documents),
+                "total": len(converted_docs),
                 "tables": len(categories['tables']),
                 "images": len(categories['images']),
                 "text_chunks": len(categories['text'])
             },
             "processing_stats": {
-                "processed_tables": sum(1 for doc in categories['tables'] if doc.metadata.get('processed', False)),
-                "processed_images": sum(1 for doc in categories['images'] if doc.metadata.get('processed', False)),
-                "tables_with_markdown": sum(1 for doc in categories['tables'] if 'table_image_path' in doc.metadata),
-                "images_with_summaries": sum(1 for doc in categories['images'] if doc.metadata.get('summary_generated', False))
+                "processed_tables": sum(1 for doc in categories['tables'] if doc.get('processed', False)),
+                "processed_images": sum(1 for doc in categories['images'] if doc.get('summary_generated', False)),
+                "tables_with_markdown": sum(1 for doc in categories['tables'] if 'table_image_path' in doc),
+                "images_with_summaries": sum(1 for doc in categories['images'] if doc.get('summary_generated', False))
             }
         }
         
@@ -236,8 +227,56 @@ def validate_document_structure(documents: List[Document]) -> Dict[str, Any]:
     
     return validation_results
 
+def convert_documents_to_dicts(documents: List[Any]) -> List[Dict[str, Any]]:
+    """
+    Convert LangChain Document objects to dictionaries for JSON serialization.
+    
+    Args:
+        documents: List of Document objects or dictionaries
+        
+    Returns:
+        List of dictionaries in LangChain Document format
+    """
+    converted_docs = []
+    
+    for doc in documents:
+        if hasattr(doc, 'page_content') and hasattr(doc, 'metadata'):
+            # LangChain Document object - convert to standard format
+            converted_doc = {
+                'page_content': doc.page_content,
+                'metadata': doc.metadata
+            }
+        elif isinstance(doc, dict):
+            # Already a dictionary - ensure it's in LangChain format
+            if 'page_content' in doc:
+                # Already in LangChain format
+                converted_doc = doc
+            elif 'content' in doc:
+                # Convert from old format to LangChain format
+                converted_doc = {
+                    'page_content': doc['content'],
+                    'metadata': doc.get('metadata', {})
+                }
+            else:
+                # Unknown format, try to convert
+                converted_doc = {
+                    'page_content': str(doc.get('content', doc.get('page_content', ''))),
+                    'metadata': doc.get('metadata', {})
+                }
+        else:
+            # Unknown type, create basic structure
+            converted_doc = {
+                'page_content': str(doc),
+                'metadata': {}
+            }
+        
+        converted_docs.append(converted_doc)
+    
+    return converted_docs
+
+
 def save_pdf_results_separately(
-    documents: List[Dict[str, Any]], 
+    documents: List[Any], 
     pdf_path: str, 
     output_dir: str,
     separator: str = "===PDF_SEPARATOR==="
@@ -263,13 +302,16 @@ def save_pdf_results_separately(
     filename = f"{pdf_name}_{timestamp}.json"
     filepath = os.path.join(output_dir, filename)
     
+    # Convert documents to dictionaries for JSON serialization
+    converted_documents = convert_documents_to_dicts(documents)
+    
     # Prepare data with separator
     data = {
         "pdf_path": pdf_path,
         "processed_at": timestamp,
-        "document_count": len(documents),
+        "document_count": len(converted_documents),
         "separator": separator,
-        "documents": documents
+        "documents": converted_documents  # Now in LangChain Document format
     }
     
     # Save to file
@@ -324,6 +366,49 @@ def get_all_pdf_result_files(output_dir: str) -> List[str]:
     
     logger.info(f"Found {len(pdf_files)} PDF result files in {output_dir}")
     return pdf_files
+
+
+def combine_pdf_results_with_separators(pdf_files: List[str], separator: str = "===PDF_SEPARATOR===") -> List[Dict[str, Any]]:
+    """
+    Combine multiple PDF results into a single list with separators.
+    
+    Args:
+        pdf_files: List of PDF result file paths
+        separator: Separator string to insert between PDFs
+        
+    Returns:
+        Combined list of documents with separators
+    """
+    combined_documents = []
+    
+    for i, pdf_file in enumerate(pdf_files):
+        # Load PDF results
+        pdf_data = load_pdf_results_separately(pdf_file)
+        documents = pdf_data.get('documents', [])
+        
+        # Add separator before each PDF (except the first)
+        if i > 0:
+            separator_doc = {
+                "content": separator,
+                "source": "separator",
+                "page": 0,
+                "category": "separator",
+                "title": f"PDF_SEPARATOR_{i}",
+                "chunk_id": f"separator_{i}",
+                "pdf_path": "combined",
+                "extraction_date": datetime.now().isoformat(),
+                "content_type": "separator",
+                "confidence": 1.0
+            }
+            combined_documents.append(separator_doc)
+        
+        # Add documents from this PDF
+        combined_documents.extend(documents)
+        
+        logger.info(f"Added {len(documents)} documents from {Path(pdf_file).stem}")
+    
+    logger.info(f"Combined {len(combined_documents)} total documents from {len(pdf_files)} PDFs")
+    return combined_documents
 
 def batch_pdf_results_for_embedding(
     pdf_files: List[str], 

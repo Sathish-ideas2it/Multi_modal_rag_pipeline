@@ -36,8 +36,27 @@ class ChromaConfig(BaseModel):
     persist_directory: str = Field(default="./chroma_db", description="ChromaDB persistence directory")
     collection_name: str = Field(default="multimodal_docs", description="Collection name")
     embedding_model: str = Field(default="text-embedding-3-small", description="Embedding model name")
-    max_tokens_per_batch: int = Field(default=300000, description="Maximum tokens per embedding batch")
-    enable_batch_processing: bool = Field(default=True, description="Enable automatic batch processing for large document sets")
+
+
+class ImageProcessingConfig(BaseModel):
+    """Configuration for image processing settings."""
+    
+    output_dir: str = Field(default="./figures", description="Directory for extracted images")
+    table_output_dir: str = Field(default="./figures_table", description="Directory for table images")
+    maybe_useful_dir: str = Field(default="./figures_maybe_useful", description="Directory for potentially useful images")
+    junk_dir: str = Field(default="./figures_junk", description="Directory for low-quality images")
+    
+    # Image quality thresholds
+    tiny_resolution: tuple[int, int] = Field(default=(50, 50), description="Minimum resolution for useful images")
+    tiny_filesize: int = Field(default=10 * 1024, description="Minimum file size in bytes")
+    maybe_min_res: tuple[int, int] = Field(default=(50, 50), description="Minimum resolution for maybe useful images")
+    maybe_max_res: tuple[int, int] = Field(default=(200, 200), description="Maximum resolution for maybe useful images")
+    maybe_min_filesize: int = Field(default=10 * 1024, description="Minimum file size for maybe useful images")
+    maybe_max_filesize: int = Field(default=80 * 1024, description="Maximum file size for maybe useful images")
+    
+    # Table cropping settings
+    crop_padding_px: int = Field(default=12, description="Padding around cropped tables")
+    table_scale_factor: float = Field(default=4.0, description="Scale factor for table image extraction")
 
 
 class ImageProcessingConfig(BaseModel):
@@ -74,11 +93,8 @@ class PDFExtractionConfig(BaseModel):
 class PipelineConfigSection(BaseModel):
     """Configuration for pipeline workflow settings."""
     
-    save_separate_pdfs: bool = Field(default=False, description="Save individual PDF results separately")
-    generate_embeddings: bool = Field(default=True, description="Generate embeddings immediately")
-    save_to_chroma: bool = Field(default=False, description="Store in ChromaDB immediately")
-    pdf_results_dir: Optional[str] = Field(default="outputs/pdf_results", description="Directory for individual PDF results")
-    separator: str = Field(default="===PDF_SEPARATOR===", description="Separator between PDFs in combined file")
+    chroma_ingestion: bool = Field(default=False, description="Enable ChromaDB ingestion")
+    page_separator: str = Field(default="===PDF_SEPARATOR===", description="Separator between PDFs in JSON")
 
 
 class BatchProcessingConfig(BaseModel):
@@ -96,7 +112,7 @@ class PipelineConfig(BaseModel):
     pdf_path: Optional[str] = Field(default=None, description="Path to a single PDF file")
     pdf_directory: Optional[str] = Field(default=None, description="Path to directory containing PDFs")
     output_dir: str = Field(default="./outputs", description="Main output directory")
-    extract_mode: Literal["text_only", "tables_only", "images_only", "all"] = Field(
+    extract_mode: Literal["text_only", "tables_only", "images_only", "all", "text_and_tables"] = Field(
         default="all", description="What content to extract from documents"
     )
     batch_mode: bool = Field(default=False, description="Whether to process multiple documents in batch mode")
@@ -113,9 +129,6 @@ class PipelineConfig(BaseModel):
     )
     pipeline: PipelineConfigSection = Field(
         default_factory=PipelineConfigSection, description="Pipeline workflow configuration"
-    )
-    batch_processing: BatchProcessingConfig = Field(
-        default_factory=BatchProcessingConfig, description="Batch processing configuration"
     )
     
     # Output files
@@ -203,8 +216,8 @@ class PipelineConfig(BaseModel):
         
         # Add PDFs from directory if specified
         if self.pdf_directory:
-            from main import find_pdfs_in_directory
-            directory_pdfs = find_pdfs_in_directory(
+            from main import find_pdf_files
+            directory_pdfs = find_pdf_files(
                 self.pdf_directory, 
                 recursive=self.recursive_search
             )
@@ -305,7 +318,7 @@ def create_config_template(yaml_path: str = "config_template.yaml") -> None:
     """
     template_config = PipelineConfig(
         pdf_path="path/to/your/document.pdf",
-        extract_mode="all",
+        extract_mode="text_only",  # Default to text_only for safety
         output_dir="./outputs",
         llm=LLMConfig(
             model_name="gpt-4o",
